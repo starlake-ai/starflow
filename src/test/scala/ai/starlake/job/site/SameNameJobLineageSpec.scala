@@ -55,9 +55,9 @@ class SameNameJobLineageSpec extends IntegrationTestBase with SiteFixture {
         None,
         declaredOnly = true
       )
-    tables.map { case (domain, t) => s"$domain.${t.name}" } shouldBe
+    tables.map { case (_, domain, t) => s"$domain.${t.name}" } shouldBe
     List("sales.orders", "sales.daily_orders")
-    tables.head._2.attrs.map(_._1) shouldBe List("amount", "customer_id", "id")
+    tables.head._3.attrs.map(_._1) shouldBe List("amount", "customer_id", "id")
   }
 
   "The site" should "draw the column lineage of tasks that read a table of their job's name" in
