@@ -8,7 +8,7 @@
 # is published. Also safe to run standalone to (re)announce a version:
 #   ./scripts/announce-release-discord.sh 1.8.0
 #
-# Modeled on qod's scripts/announce-release-discord.sh.
+# Modeled on quack-on-demand's scripts/announce-release-discord.sh.
 #
 # Webhook: SL_DISCORD_WEBHOOK_URL env var, falling back to a
 # SL_DISCORD_WEBHOOK_URL=... line in the untracked .env at the repo root.
