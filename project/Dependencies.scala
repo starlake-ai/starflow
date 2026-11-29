@@ -237,7 +237,7 @@ object Dependencies {
   val pgGcp = Seq(
     "com.google.cloud.sql" % "postgres-socket-factory" % "1.31.0" % Test,
     "com.dimafeng" %% "testcontainers-scala-postgresql" % Versions.testContainers % Test excludeAll (jnaExclusions: _*),
-    "org.postgresql" % "postgresql" % "42.7.14" % "provided"
+    "org.postgresql" % "postgresql" % "42.7.15" % "provided"
   )
 
   val mysql = Seq(
