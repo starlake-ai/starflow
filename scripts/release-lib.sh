@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Shared helpers for scripts/local-release.sh. Source this file; do not
-# execute it. Modeled on quack-on-demand's release-lib.sh: version math and
+# execute it. Modeled on qod's release-lib.sh: version math and
 # GitHub-release idempotency probes so every release step can no-op the work
 # it detects is already done, making a failed release resumable by re-running.
 
