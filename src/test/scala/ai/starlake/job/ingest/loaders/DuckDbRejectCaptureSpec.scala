@@ -131,7 +131,7 @@ class DuckDbRejectCaptureSpec extends TestHelper {
     }
   }
 
-  // Over Flight SQL (Quack On Demand) each statement may run in another remote session, so the
+  // Over Flight SQL (Query on Demand) each statement may run in another remote session, so the
   // session scoped reject tables cannot be read back after the INSERT.
   "csvRejectsReadable" should "be false over Flight SQL and true for a local DuckDB" in {
     def connection(url: String) =

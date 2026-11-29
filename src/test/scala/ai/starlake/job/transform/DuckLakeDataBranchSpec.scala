@@ -191,7 +191,7 @@ class DuckLakeDataBranchSpec extends DataBranchSpecBase("ducklake") {
   override protected def prepare(): Unit = new java.io.File(s"$lakeRoot/data").mkdirs()
 }
 
-/** A DuckLake database served by Quack on Demand over Flight SQL. Runs when SL_QOD_BRANCH_TEST_URL
+/** A DuckLake database served by Query on Demand over Flight SQL. Runs when SL_QOD_BRANCH_TEST_URL
   * names a Flight SQL url (tenant, pool, TLS options included), with SL_QOD_BRANCH_TEST_USER and
   * SL_QOD_BRANCH_TEST_PASSWORD, and a Flight SQL driver on the test classpath. Every case drops and
   * recreates sales.orders and sales.new_orders, and drops the br_qod schema, in that database.

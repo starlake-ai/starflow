@@ -33,7 +33,7 @@ object DuckDbRejectCapture extends LazyLogging {
       |ORDER BY 1, 2""".stripMargin
 
   /** Whether the rejected CSV lines of a load on this connection can be read back. Over Flight SQL
-    * (Quack On Demand) each statement may run in a different remote DuckDB session, so the session
+    * (Query on Demand) each statement may run in a different remote DuckDB session, so the session
     * scoped reject tables written by the INSERT are gone by the time they are queried.
     */
   def csvRejectsReadable(connection: ConnectionInfo): Boolean =
