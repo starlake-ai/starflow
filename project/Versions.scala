@@ -42,7 +42,8 @@ object Versions {
   val bigquery = "2.77.0"
   val gcsConnector = "4.0.11" // new versioning scheme, built against Hadoop 3.4.2
   val hadoop = "3.5.0" // must match Spark 4.3.0's Hadoop line; aws/azure artifacts use this too
-  val awsSdkBundle = "2.35.11" // software.amazon.awssdk (v2); hadoop-project 3.5.0 pins 2.35.4, same line
+  val awsSdkBundle =
+    "2.35.11" // software.amazon.awssdk (v2); hadoop-project 3.5.0 pins 2.35.4, same line
   val sparkBigquery =
     "0.46.2" // artifact spark-4.2-bigquery, no scala suffix. No spark-4.3-bigquery exists yet:
   // the 4.2 build runs on Spark 4.3 (DataSource V2 only).
@@ -59,7 +60,7 @@ object Versions {
   val snowflakeSpark: String = "3.2.3-spark_4.1" // no spark_4.3 build; the 4.1 one runs on 4.3
   val duckdb = "2.0.0.1"
   val bigQueue = "0.7.0"
-  val redshiftJDBC = "2.2.9"
+  val redshiftJDBC = "2.3.0"
   val scalaParallelCollections = "1.2.0" // matches Spark 4.3.0
   val derbyVersion =
     "10.15.2.0" // last version compatible with Java 11, see https://db.apache.org/derby/derby_downloads.html
