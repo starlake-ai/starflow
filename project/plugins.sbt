@@ -20,7 +20,7 @@ addSbtPlugin("com.github.sbt" % "sbt-pgp" % "2.4.0")
 // provides "sbt dependencyUpdates":
 addSbtPlugin("com.timushev.sbt" % "sbt-updates" % "0.7.1")
 
-addSbtPlugin("com.eed3si9n" % "sbt-buildinfo" % "0.13.2")
+addSbtPlugin("com.eed3si9n" % "sbt-buildinfo" % "0.14.0")
 
 addSbtPlugin("org.scoverage" % "sbt-scoverage" % "2.4.4")
 
