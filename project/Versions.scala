@@ -26,7 +26,7 @@ object Versions {
   // jackson-annotations dropped patch versioning at jackson-bom 2.20 (kept as "2.21", not "2.21.2");
   // see jackson-bom's own pom comment on <jackson.version.annotations>. No 2.21.2 artifact exists.
   val jacksonAnnotationsForSpark4 = "2.21"
-  val pureConfig = "0.17.11"
+  val pureConfig = "0.17.12"
   // elasticsearch-spark has no Spark 4 build yet (merged upstream 2026-07, not released).
   // Re-enable esSpark212 in build.sbt when elasticsearch-spark-41_2.13 ships.
   val esSpark = "8.16.6"
@@ -42,7 +42,8 @@ object Versions {
   val bigquery = "2.77.0"
   val gcsConnector = "4.0.11" // new versioning scheme, built against Hadoop 3.4.2
   val hadoop = "3.5.0" // must match Spark 4.3.0's Hadoop line; aws/azure artifacts use this too
-  val awsSdkBundle = "2.35.11" // software.amazon.awssdk (v2); hadoop-project 3.5.0 pins 2.35.4, same line
+  val awsSdkBundle =
+    "2.35.11" // software.amazon.awssdk (v2); hadoop-project 3.5.0 pins 2.35.4, same line
   val sparkBigquery =
     "0.46.2" // artifact spark-4.2-bigquery, no scala suffix. No spark-4.3-bigquery exists yet:
   // the 4.2 build runs on Spark 4.3 (DataSource V2 only).
