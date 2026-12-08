@@ -57,6 +57,23 @@ post() {
 # Discord caps a message at 2000 characters; chunk on line boundaries with
 # headroom. Sequential posts keep the chunks in channel order.
 limit=1900
+# A changelog entry is one line and can be longer than a message: Discord
+# refused the 2339-character line of 1.9.2 (HTTP 400) after the first posts had
+# gone out. Split such a line at its last sentence end, else its last space,
+# before the limit (a word longer than that is cut), so every chunk fits.
+section="$(python3 -c '
+import sys
+limit = int(sys.argv[1])
+for line in sys.stdin.read().split("\n"):
+    while len(line) > limit:
+        cut = line.rfind(". ", 0, limit)
+        cut = cut + 1 if cut > 0 else line.rfind(" ", 0, limit)
+        if cut <= 0:
+            cut = limit
+        print(line[:cut].rstrip())
+        line = line[cut:].lstrip()
+    print(line)
+' "$((limit - 100))" <<<"$section")"
 chunk="$header"$'\n'
 while IFS= read -r line; do
   if (( ${#chunk} + ${#line} + 1 > limit )); then
