@@ -246,11 +246,11 @@ class TaskShapeBuilderSpec extends AnyFlatSpec with Matchers {
     shape.unresolvedInputs.keySet shouldBe Set(NodeRef("other", "mystery"))
   }
 
-  it should "treat a top-level UNION ALL as unresolved (the resolver does not support it)" in {
+  it should "treat a top-level UNION ALL as unresolved (its lineage would follow one branch)" in {
     val shape = build(
       "SELECT order_id FROM starbake.orders UNION ALL SELECT product_id FROM starbake.products"
     )
-    shape.unresolved.isDefined shouldBe true
+    shape.unresolved shouldBe Some("set operation: column lineage follows its first branch only")
     shape.columns shouldBe empty
     shape.inputs shouldBe Set(orders, products)
   }

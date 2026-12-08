@@ -229,6 +229,9 @@ object TaskShapeBuilder {
   private def hasInnerSetOperation(select: Select): Boolean =
     groups(select, main = true).exists(g => !g.main && g.branches.size > 1)
 
+  private def hasTopSetOperation(select: Select): Boolean =
+    groups(select, main = true).exists(g => g.main && g.branches.size > 1)
+
   /** Every table reference of the statement: (lowercased alias, else table name, name parts). */
   private def tableAliases(select: Select): List[(String, List[String])] = {
     val found = mutable.ListBuffer.empty[(String, List[String])]
@@ -375,6 +378,10 @@ object TaskShapeBuilder {
     analyzed match {
       case Failure(e) =>
         unresolvedShape(s"SQL parse failed: ${e.getMessage}")
+      case Success((select, _)) if hasTopSetOperation(select) =>
+        // jsqltranspiler resolves a set operation since 1.18, but the lineage of each column then
+        // follows its first branch only: a change to an input of another branch would go unseen
+        unresolvedShape("set operation: column lineage follows its first branch only")
       case Success((select, rowFp)) =>
         val unknownInputs = raw.collect {
           case (_, node) if knownColumns(node).isEmpty => node -> "columns unknown offline"
