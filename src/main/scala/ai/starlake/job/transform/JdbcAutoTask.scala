@@ -15,6 +15,7 @@ import ai.starlake.schema.model.{
   Engine,
   ExpectationItem,
   Materialization,
+  TableAttribute,
   TableSync,
   WriteStrategy,
   WriteStrategyType
@@ -793,6 +794,7 @@ class JdbcAutoTask(
     */
   override def buildTableSchemaSQL(
     incomingSchema: StructType,
+    attributes: List[TableAttribute],
     tableName: String,
     syncStrategy: TableSync,
     createIfAbsent: Boolean
@@ -917,7 +919,7 @@ class JdbcAutoTask(
     syncStrategy: TableSync,
     createIfAbsent: Boolean
   ): Unit = {
-    buildTableSchemaSQL(incomingSchema, tableName, syncStrategy, createIfAbsent) match {
+    buildTableSchemaSQL(incomingSchema, Nil, tableName, syncStrategy, createIfAbsent) match {
       case (sqls, exists) =>
         JdbcDbUtils.withJDBCConnection(this.schemaHandler.dataBranch(), sinkConnection.options) {
           conn =>

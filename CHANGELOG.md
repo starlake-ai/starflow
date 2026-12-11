@@ -1,6 +1,21 @@
 
 # Release notes
 
+# 1.7.14:
+__Before upgrading__: the changes that can affect an existing project, detailed in the entries below.
+- **BigQuery transforms that declare their columns** (#2063): the schema sync of a table, which BigQuery refused silently when one of its columns was a `decimal`, now applies, from the next `transform` of the task, `--compile` and `--dry-run` included. Set `syncStrategy: NONE` on a task, or `syncYamlWithDb` (`SL_SYNC_YAML_WITH_DB`) to `false`, to keep its table as it is.
+  - The columns take the descriptions of their attributes. A description written by hand in BigQuery is replaced, or may be removed when the attribute has no `comment`.
+  - The columns that only the attributes declare are added to the table. A field added so to a struct must also be in the `SELECT`, whose rows could not be written otherwise.
+  - A column declared `decimal` that has narrower parameters, such as a `NUMERIC(10, 2)` set by hand, becomes a `NUMERIC(38, 9)`, which BigQuery cannot narrow back.
+  - So do the loads, in two steps or by Spark, into a table that Starlake did not create, whatever these two settings.
+- **New columns of a BigQuery transform** (#2063): a new column takes the BigQuery type of the `ddlMapping` of its type, as in a native load, when it differs from the derived one: `NUMERIC` instead of `NUMERIC(38, 9)` for `numeric`, for instance. The `decimal` and `variant` types keep the derived one, `NUMERIC(38, 9)` and `JSON`. The `SELECT` must return that type: a `TIMESTAMP` cannot be written into a column whose type is mapped to `DATETIME`. Set `bigqueryNativeSchemaFromDdlMapping` (`SL_BIGQUERY_NATIVE_SCHEMA_FROM_DDL_MAPPING`) to `false` to keep the derived types.
+
+__Bug fix__:
+- **A `decimal` column no longer blocks the schema sync of a BigQuery transform** (#2063): a transform that declares its columns aligns its existing table with them before each run (`syncYamlWithDb`, on by default), to set the descriptions and add the new columns. As soon as one of them was a `decimal`, BigQuery refused the whole update, and nothing was logged: the `CREATE TABLE AS SELECT` of the first run creates a `NUMERIC` column, which cannot become the `NUMERIC(38, 9)` of a `decimal`.
+  - A column that exists without type parameters is left without any, the fields of a struct included. A column that exists with parameters is updated as before: a `decimal` whose zone goes from `10,2` to `12,2` is still widened.
+  - An update that BigQuery refuses, for this or any other reason, such as a column of the table that the task does not declare, is logged as a warning, with the table and the message of BigQuery. The run goes on, as before.
+  - The columns get the BigQuery type of the `ddlMapping` of their type, as in a native load: a declared `bignumeric` or `time` column, refused so far, matches the one of the table.
+
 # 1.7.13:
 __Before upgrading__: the changes that can affect an existing project, detailed in the entries below.
 - **Orchestration templates** (starlake-airflow 0.6.21, starlake-dagster 0.5.11, starlake-orchestration 0.5.8, starlake-snowflake 0.4.3): with `data_cycle_enabled` and a declared `data_cycle`, a dependency that fires in every period of the cycle is checked from the start of the period, without freshness widening (starlake-ai/starlake-orchestration#167). A transform run can now fail when a triggering event and an event accepted by the start check carry the same run variable with different values, unless it is declared `union` (starlake-ai/starlake-orchestration#168).

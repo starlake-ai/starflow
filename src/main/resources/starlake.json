@@ -2682,7 +2682,7 @@
         },
         "bigqueryNativeSchemaFromDdlMapping": {
           "type": "boolean",
-          "description": "When true, the columns of the tables that the native loader creates in BigQuery take the BigQuery type of the ddlMapping of their attribute type (DATETIME, TIME, JSON, GEOGRAPHY, STRING(n)...) when it differs from the type derived from its primitive type. Existing columns keep the derived or mapped type they have, except in a load that replaces the table. Default is true"
+          "description": "When true, the columns that the native loader, or the schema sync of a transform, creates in BigQuery take the BigQuery type of the ddlMapping of their attribute type (DATETIME, TIME, JSON, GEOGRAPHY, STRING(n)...) when it differs from the type derived from its primitive type. Existing columns keep the derived or mapped type they have, except in a load that replaces the table. Default is true"
         },
         "version": {
           "$ref": "#/definitions/ConvertibleToString",

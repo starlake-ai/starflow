@@ -22,6 +22,9 @@ import scala.jdk.CollectionConverters._
   */
 class FakeBigQuery(answer: PartialFunction[String, AnyRef]) {
   val calls: mutable.Buffer[String] = mutable.Buffer.empty
+
+  /** The tables that the calls of `update` sent */
+  val updatedTables: mutable.Buffer[TableInfo] = mutable.Buffer.empty
   private val bigQueryOptions =
     BigQueryOptions
       .newBuilder()
@@ -39,6 +42,11 @@ class FakeBigQuery(answer: PartialFunction[String, AnyRef]) {
             case "getOptions" => bigQueryOptions
             case name =>
               calls += name
+              if (name == "update")
+                scala.Option(args).toList.flatten.foreach {
+                  case table: TableInfo => updatedTables += table
+                  case _                =>
+                }
               answer.applyOrElse(
                 name,
                 (unexpected: String) => throw new UnsupportedOperationException(unexpected)
@@ -89,5 +97,12 @@ class FakeBigQuery(answer: PartialFunction[String, AnyRef]) {
         .setDatasetReference(new DatasetReference().setProjectId("project").setDatasetId("domain"))
         .setDescription(description.orNull)
         .setLabels(labels.asJava)
+    )
+
+  /** The table `project.domain.table` */
+  def table(definition: TableDefinition): Table =
+    Table.fromPb(
+      service,
+      TableInfo.of(TableId.of("project", "domain", "table"), definition).toPb
     )
 }

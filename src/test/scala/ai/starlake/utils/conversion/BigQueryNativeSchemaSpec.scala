@@ -439,6 +439,79 @@ class BigQueryNativeSchemaSpec extends TestHelper {
     )
   }
 
+  /** A NUMERIC or BIGNUMERIC column, with these parameters */
+  private def decimal(
+    name: String,
+    precision: Option[Long] = None,
+    scale: Option[Long] = None,
+    tpe: StandardSQLTypeName = StandardSQLTypeName.NUMERIC,
+    mode: Field.Mode = Field.Mode.NULLABLE
+  ): Field =
+    Field
+      .newBuilder(name, tpe)
+      .setPrecision(precision.map(Long.box).orNull)
+      .setScale(scale.map(Long.box).orNull)
+      .setMode(mode)
+      .build()
+
+  private def decimals(schema: BQSchema): List[(String, String)] =
+    schema.getFields.asScala.toList.map(field => field.getName -> BigQueryType.of(field).render)
+
+  it should "add no parameters to the type of a column that exists without any (#2063)" in {
+    val incoming = BQSchema.of(
+      decimal("unparameterized", Some(38), Some(9)).toBuilder.setDescription("An amount").build(),
+      decimal("widened", Some(12), Some(2)),
+      decimal("big", Some(50), Some(20), StandardSQLTypeName.BIGNUMERIC),
+      decimal("other_type", tpe = StandardSQLTypeName.BIGNUMERIC),
+      decimal("amounts", Some(38), Some(9), mode = Field.Mode.REPEATED),
+      decimal("lower_case", Some(38), Some(9)),
+      Field.newBuilder("code", StandardSQLTypeName.STRING).setMaxLength(10L).build(),
+      decimal("created", Some(38), Some(9))
+    )
+    val existing = BQSchema.of(
+      decimal("unparameterized"),
+      decimal("widened", Some(10), Some(2)),
+      decimal("big", tpe = StandardSQLTypeName.BIGNUMERIC),
+      decimal("other_type"),
+      decimal("amounts", mode = Field.Mode.REPEATED),
+      // BigQuery column names are case insensitive
+      decimal("LOWER_CASE"),
+      Field.of("code", StandardSQLTypeName.STRING)
+    )
+    val compatible = BigQueryUtils.compatibleSchema(incoming, existing)
+    decimals(compatible) shouldBe List(
+      "unparameterized" -> "NUMERIC",
+      "widened"         -> "NUMERIC(12, 2)",
+      "big"             -> "BIGNUMERIC",
+      "other_type"      -> "BIGNUMERIC",
+      "amounts"         -> "NUMERIC",
+      "lower_case"      -> "NUMERIC",
+      "code"            -> "STRING",
+      "created"         -> "NUMERIC(38, 9)"
+    )
+    field(compatible, "unparameterized").getDescription shouldBe "An amount"
+    field(compatible, "unparameterized").getScale shouldBe null
+    field(compatible, "amounts").getMode shouldBe Field.Mode.REPEATED
+  }
+
+  it should "make the fields of a struct compatible" in {
+    def record(fields: Field*): Field =
+      Field.newBuilder("record", StandardSQLTypeName.STRUCT, FieldList.of(fields: _*)).build()
+    val compatible = BigQueryUtils.compatibleSchema(
+      BQSchema.of(
+        record(
+          decimal("amount", Some(38), Some(9)),
+          decimal("required", Some(38), Some(9), mode = Field.Mode.REQUIRED),
+          decimal("created", Some(38), Some(9))
+        )
+      ),
+      BQSchema.of(record(decimal("amount"), decimal("required")))
+    )
+    compatible shouldBe BQSchema.of(
+      record(decimal("amount"), decimal("required"), decimal("created", Some(38), Some(9)))
+    )
+  }
+
   "BigQueryNativeSchema.rangeFromText" should "build a RANGE from its canonical text, in SQL that JSqlParser parses" in {
     val strict = BigQueryNativeSchema.rangeFromText("`days`", "DATE", safe = false)
     val trimmed = "TRIM(`days`)"
