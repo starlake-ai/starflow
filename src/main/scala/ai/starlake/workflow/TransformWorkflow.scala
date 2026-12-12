@@ -84,7 +84,9 @@ trait TransformWorkflow extends LazyLogging {
   }
 
   def compileAutoJob(config: TransformConfig): Try[(String, String)] = Try {
-    val action = buildTask(config)
+    // Built as a dry run, which writes nothing: on BigQuery, building the SQL of a task otherwise
+    // updates the schema of its table (#2063)
+    val action = buildTask(config.copy(dryRun = true))
     val sqlWhenTableDoesNotExist = action.buildAllSQLQueriesMerged(None, Some(false))
     val sqlWhenTableExist = action.buildAllSQLQueriesMerged(None, Some(true))
     val tableExists = Try(action.tableExists)
@@ -132,20 +134,25 @@ trait TransformWorkflow extends LazyLogging {
     result
   }
 
+  /** @param dryRun
+    *   whether each task is a dry run, which BigQuery tasks only support (#2063)
+    */
   def transform(
     dependencyTree: List[TaskViewDependencyNode],
     options: Map[String, String],
-    scheduledDate: Option[String]
+    scheduledDate: Option[String],
+    dryRun: Boolean = false
   ): Try[String] = {
     val executed = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
-    transform(dependencyTree, options, scheduledDate, executed)
+    transform(dependencyTree, options, scheduledDate, executed, dryRun)
   }
 
   private def transform(
     dependencyTree: List[TaskViewDependencyNode],
     options: Map[String, String],
     scheduledDate: Option[String],
-    executed: java.util.Set[String]
+    executed: java.util.Set[String],
+    dryRun: Boolean
   ): Try[String] = {
 
     implicit val forkJoinTaskSupport: Option[scala.collection.parallel.ForkJoinTaskSupport] =
@@ -153,8 +160,10 @@ trait TransformWorkflow extends LazyLogging {
 
     val parJobs =
       ParUtils.makeParallel(dependencyTree)
+    // Read once: an iterator, read again, lost the results that a first read had consumed, and
+    // the failure of a task with them (#2063)
     val res = parJobs.iterator.map { jobContext =>
-      val ok = transform(jobContext.children, options, scheduledDate, executed)
+      val ok = transform(jobContext.children, options, scheduledDate, executed, dryRun)
       if (ok.isSuccess) {
         if (jobContext.isTask() && executed.add(jobContext.data.name)) {
           logger.info(s"Transforming ${jobContext.data.name}")
@@ -164,7 +173,8 @@ trait TransformWorkflow extends LazyLogging {
                 TransformAction.Run,
                 jobContext.data.name,
                 options,
-                scheduledDate = scheduledDate
+                scheduledDate = scheduledDate,
+                dryRun = dryRun
               )
             )
           res
@@ -176,18 +186,9 @@ trait TransformWorkflow extends LazyLogging {
         }
       } else
         ok
-    }
+    }.toList
     forkJoinTaskSupport.foreach(_.forkJoinPool.shutdown())
-    val allIsSuccess = res.iterator.forall(_.isSuccess)
-    if (res.iterator.isEmpty) {
-      Success("")
-    } else if (allIsSuccess) {
-      res.iterator.next()
-    } else {
-      res.iterator
-        .find(_.isFailure)
-        .getOrElse(throw new IllegalStateException("Should never happen"))
-    }
+    res.find(_.isFailure).orElse(res.headOption).getOrElse(Success(""))
   }
 
   def autoJob(config: TransformConfig): Try[String] = {
@@ -199,7 +200,12 @@ trait TransformWorkflow extends LazyLogging {
           .jobsDependencyTree(taskConfig)
         Utils.printOut(s"Dependency tree built for task ${config.name}")
         dependencyTree.foreach(_.print())
-        transform(dependencyTree, config.options, scheduledDate = config.scheduledDate)
+        transform(
+          dependencyTree,
+          config.options,
+          scheduledDate = config.scheduledDate,
+          dryRun = config.dryRun
+        )
       } else if (config.tags.nonEmpty) {
         val jobs =
           schemaHandler.jobs().flatMap { job =>
@@ -247,6 +253,13 @@ trait TransformWorkflow extends LazyLogging {
     val runEngine = action.taskDesc.getRunEngine()
 
     runEngine match {
+      case engine if transformConfig.dryRun && engine != BQ =>
+        // The other engines would run the task (#2063)
+        Failure(
+          new IllegalArgumentException(
+            s"Task ${transformConfig.name} is not run: --dry-run is supported on BigQuery only, not on the $engine engine"
+          )
+        )
       case BQ =>
         val result = action.run()
         Utils.logFailure(result, logger)

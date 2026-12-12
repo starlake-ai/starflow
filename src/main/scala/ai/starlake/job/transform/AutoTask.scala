@@ -45,6 +45,7 @@ import org.apache.spark.sql.catalyst.util.CaseInsensitiveMap
 import org.apache.spark.sql.types.StructType
 
 import java.sql.Timestamp
+import java.util.Locale
 import scala.util.{Failure, Success, Try}
 
 /** Execute the SQL Task and store it in parquet/orc/.... If Hive support is enabled, also store it
@@ -261,6 +262,9 @@ abstract class AutoTask(
 
   /** Build the SQL statements to create or alter the table schema in the target database.
     * @param incomingSchema
+    * @param attributes
+    *   the attributes that the incoming schema is built from, empty when it is not built from
+    *   attributes
     * @param tableName
     * @return
     *   A list of SQL statements to create or alter the table schema and a boolean indicating
@@ -272,6 +276,7 @@ abstract class AutoTask(
     */
   def buildTableSchemaSQL(
     incomingSchema: StructType,
+    attributes: List[TableAttribute],
     tableName: String,
     syncStrategy: TableSync,
     createIfAbsent: Boolean
@@ -657,6 +662,7 @@ abstract class AutoTask(
               val (columnStatements, _) =
                 buildTableSchemaSQL(
                   incomingSchema = updatedTaskDesc.sparkSchema(schemaHandler),
+                  attributes = updatedTaskDesc.attributes,
                   tableName = this.fullTableName,
                   syncStrategy = updatedTaskDesc.getSyncStrategyValue(),
                   createIfAbsent = false
@@ -973,6 +979,13 @@ abstract class AutoTask(
 }
 
 object AutoTask extends LazyLogging {
+
+  /** The columns of the attributes declared `ignore: true`, in lower case, as BigQuery and the
+    * schema sync compare column names. The schema sync of a task leaves them as they are: it never
+    * adds them to its table, and neither changes nor drops those that the table has (#2063).
+    */
+  def ignoredColumns(attributes: List[TableAttribute]): Set[String] =
+    attributes.filter(_.resolveIgnore()).map(_.getFinalName().toLowerCase(Locale.ROOT)).toSet
 
   def fromAutoTaskInfo(
     info: AutoTaskInfo,

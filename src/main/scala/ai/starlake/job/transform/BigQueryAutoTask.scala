@@ -19,13 +19,14 @@ import ai.starlake.schema.handlers.{SchemaHandler, StorageHandler}
 import ai.starlake.schema.model.*
 import ai.starlake.sql.SQLUtils
 import ai.starlake.utils.Formatter.RichFormatter
-import ai.starlake.utils.conversion.BigQueryUtils
+import ai.starlake.utils.conversion.{BigQueryNativeSchema, BigQueryUtils}
 import ai.starlake.utils.{JobResult, Utils}
 import com.google.cloud.bigquery.{
   Field,
   LegacySQLTypeName,
   Schema as BQSchema,
   StandardTableDefinition,
+  Table,
   TableDefinition,
   TableId
 }
@@ -35,6 +36,7 @@ import org.apache.spark.sql.types.StructType
 
 import java.sql.Timestamp
 import java.time.Instant
+import java.util.Locale
 import scala.jdk.CollectionConverters.*
 import scala.util.{Failure, Success, Try}
 
@@ -250,7 +252,7 @@ class BigQueryAutoTask(
     )
   }
 
-  private def bqNativeJob(
+  private[transform] def bqNativeJob(
     config: BigQueryLoadConfig,
     sql: String,
     jobTimeoutMs: Option[Long] = None
@@ -843,12 +845,15 @@ class BigQueryAutoTask(
     // Its statements may have written the table even when they failed, as a script does
     if (bqJob.mayHaveWritten) markTargetWritten()
     result.map { job =>
-      bqJob.applyRLSAndCLS() match {
-        case Success(_) =>
-          job
-        case Failure(e) =>
-          throw e
-      }
+      // A dry run leaves the access policies of the table as they are (#2063)
+      if (dryRun) job
+      else
+        bqJob.applyRLSAndCLS() match {
+          case Success(_) =>
+            job
+          case Failure(e) =>
+            throw e
+        }
     }
   }
 
@@ -966,11 +971,16 @@ class BigQueryAutoTask(
     */
   override def buildTableSchemaSQL(
     incomingSchema: StructType,
+    attributes: List[TableAttribute],
     tableName: String,
     syncStrategy: TableSync,
     createIfAbsent: Boolean
   ): (List[String], Boolean) = {
-    updateBigQueryTableSchema(Some(incomingSchema), createIfAbsent)
+    updateBigQueryTableSchemaWith(
+      Some(BigQueryUtils.bqSchema(incomingSchema)),
+      createIfAbsent,
+      attributes = attributes
+    )
     (Nil, true)
   }
 
@@ -1008,22 +1018,32 @@ class BigQueryAutoTask(
       sharding
     )
 
-  /** Updates the schema of the target table to the incoming one, or creates the table.
+  /** Updates the schema of the target table to the incoming one, or creates the table. An update
+    * that BigQuery refuses is logged as a warning. A dry run, as which a task is also compiled,
+    * writes neither the dataset nor the table: it logs the columns that a run adds (#2063).
     * @param incomingSchema
     *   the BigQuery schema of the incoming data. An existing column that is nullable stays
-    *   nullable.
+    *   nullable, and one without type parameters stays without any.
+    * @param attributes
+    *   the attributes whose Spark types gave the incoming schema, to take the BigQuery types of
+    *   their `ddlMapping` (#2063). Empty to keep the types of the incoming schema. The columns of
+    *   those declared `ignore: true` are left as they are.
     */
   def updateBigQueryTableSchemaWith(
     incomingSchema: Option[BQSchema],
     createIfAbsent: Boolean,
-    sharding: Option[String] = None
+    sharding: Option[String] = None,
+    attributes: List[TableAttribute] = Nil
   ): Unit = {
 
     val bigqueryJob = bqNativeJob(bigQuerySinkConfig, "ignore sql")
-    bigqueryJob.getOrCreateDataset(taskDesc._dbComment) match {
+    val dataset =
+      if (dryRun) Success(())
+      else bigqueryJob.getOrCreateDataset(taskDesc._dbComment).map(_ => ())
+    dataset match {
       case Failure(exception) =>
         throw exception
-      case Success(dataset) => // Dataset exists or created
+      case Success(_) => // Dataset exists or created
         val tableId =
           BigQueryJobBase.extractProjectDatasetAndTable(
             taskDesc.getDatabase(),
@@ -1031,36 +1051,51 @@ class BigQueryAutoTask(
             taskDesc.table + sharding.map("_" + _).getOrElse(""),
             sinkOptions.get("projectId").orElse(settings.appConfig.getDefaultDatabase())
           )
+        val tableName = BigQueryJobBase.getBqTableForNative(tableId)
 
         val tableExists = bigqueryJob.tableExists(tableId)
         incomingSchema.foreach { incomingSchema =>
-          if (tableExists) {
-            val bqTable = bigqueryJob.getTable(tableId)
-            bqTable
-              .map { table =>
-                val finalSchema = BigQueryUtils.compatibleSchema(
-                  incomingSchema,
-                  table.getDefinition[StandardTableDefinition].getSchema
+          def finalSchema(existingSchema: BQSchema): BQSchema = {
+            val synced = BigQueryAutoTask.syncedSchema(
+              incomingSchema,
+              attributes,
+              existingSchema,
+              schemaHandler
+            )
+            logger.whenInfoEnabled {
+              logger.info("Final target table schema")
+              logger.info(synced.toString)
+            }
+            bqSchemaWithSCD2(synced, Some(existingSchema))
+          }
+          if (tableExists && dryRun) {
+            val dryRunMessage = s"Dry run: the schema of table $tableName is not updated"
+            bigqueryJob
+              .getTable(tableId)
+              .flatMap(BigQueryAutoTask.addedColumns(_)(finalSchema)) match {
+              case Success(Nil) => logger.info(dryRunMessage)
+              case Success(columns) =>
+                logger.info(
+                  s"$dryRunMessage. A run would add the columns ${columns.mkString(", ")}"
                 )
-                logger.whenInfoEnabled {
-                  logger.info("Final target table schema")
-                  logger.info(finalSchema.toString)
-                }
-
-                val newBqSchema = bqSchemaWithSCD2(
-                  finalSchema,
-                  Some(table.getDefinition[StandardTableDefinition].getSchema)
+              case Failure(exception) =>
+                logger.warn(
+                  s"$dryRunMessage, and its update could not be built: ${exception.getMessage}"
                 )
-                val updatedTableDefinition =
-                  table
-                    .getDefinition[StandardTableDefinition]
-                    .toBuilder
-                    .setSchema(newBqSchema)
-                    .build()
-                val updatedTable =
-                  table.toBuilder.setDefinition(updatedTableDefinition).build()
-                updatedTable.update()
-              }
+            }
+          } else if (tableExists) {
+            val updated = bigqueryJob.getTable(tableId).flatMap { table =>
+              BigQueryAutoTask.updateSchema(table)(finalSchema)
+            }
+            updated.failed.foreach { exception =>
+              // The task goes on with the table as it is
+              logger.warn(
+                s"The schema of table $tableName is not updated, neither with the new columns nor with the descriptions: ${exception.getMessage}"
+              )
+              logger.debug("Schema update failure", exception)
+            }
+          } else if (createIfAbsent && dryRun) {
+            logger.info(s"Dry run: table $tableName is not created")
           } else if (createIfAbsent) {
             val sink = bqSink
 
@@ -1074,7 +1109,9 @@ class BigQueryAutoTask(
             val clusteringFields = sink.clustering.flatMap { fields =>
               Some(ClusteringInfo(fields.toList))
             }
-            val newSchema = bqSchemaWithSCD2(incomingSchema)
+            val newSchema = bqSchemaWithSCD2(
+              BigQueryAutoTask.createdSchema(incomingSchema, attributes, schemaHandler)
+            )
             val tableInfo = TableInfo(
               tableId,
               taskDesc.comment,
@@ -1218,6 +1255,142 @@ object BigQueryAutoTask {
         schema
       else
         BQSchema.of((fields ++ validity ++ earlier).asJava)
+    }
+
+  /** The schema derived from the Spark types of the attributes of a task, with the BigQuery types
+    * of their `ddlMapping`, as a native load has (#2063)
+    * @param attributes
+    *   the attributes of the schema, empty to keep it
+    * @param existingSchema
+    *   the schema of the table when it exists: a column that has the derived type or the mapped one
+    *   keeps it
+    */
+  def typedSchema(
+    schema: BQSchema,
+    attributes: List[TableAttribute],
+    existingSchema: Option[BQSchema],
+    schemaHandler: SchemaHandler
+  )(implicit settings: Settings): BQSchema =
+    if (attributes.isEmpty)
+      schema
+    else
+      BigQueryNativeSchema.patch(
+        schema,
+        attributes,
+        _.getFinalName(),
+        existingSchema,
+        schemaHandler,
+        settings.appConfig.bigqueryNativeSchemaFromDdlMapping,
+        // It would log at each run that a column keeps its type, and to recreate it: the SELECT of
+        // the task gives its type to the column
+        log = false
+      )
+
+  /** The schema to update an existing table with: the incoming one, typed as its attributes and
+    * made compatible with the existing one. The column of an ignored attribute is left as it is:
+    * not added when the table lacks it, unchanged when the table has it.
+    */
+  def syncedSchema(
+    incomingSchema: BQSchema,
+    attributes: List[TableAttribute],
+    existingSchema: BQSchema,
+    schemaHandler: SchemaHandler
+  )(implicit settings: Settings): BQSchema =
+    withIgnoredColumns(
+      BigQueryUtils.compatibleSchema(
+        typedSchema(incomingSchema, attributes, Some(existingSchema), schemaHandler),
+        existingSchema
+      ),
+      attributes,
+      Some(existingSchema)
+    )
+
+  /** The schema to create a table with: the incoming one, typed as its attributes, without the
+    * columns of the ignored ones
+    */
+  def createdSchema(
+    incomingSchema: BQSchema,
+    attributes: List[TableAttribute],
+    schemaHandler: SchemaHandler
+  )(implicit settings: Settings): BQSchema =
+    withIgnoredColumns(
+      typedSchema(incomingSchema, attributes, None, schemaHandler),
+      attributes,
+      None
+    )
+
+  /** The schema with the columns of the ignored attributes as the table has them, or without them
+    * when it has not (#2063)
+    */
+  private def withIgnoredColumns(
+    schema: BQSchema,
+    attributes: List[TableAttribute],
+    existingSchema: Option[BQSchema]
+  ): BQSchema = {
+    val ignored = AutoTask.ignoredColumns(attributes)
+    if (ignored.isEmpty)
+      schema
+    else {
+      def key(field: Field): String = field.getName.toLowerCase(Locale.ROOT)
+      val existing = existingSchema.toList.flatMap(fieldsOf).map(field => key(field) -> field).toMap
+      BQSchema.of(fieldsOf(schema).flatMap { field =>
+        if (ignored.contains(key(field))) existing.get(key(field)) else Some(field)
+      }.asJava)
+    }
+  }
+
+  private def fieldsOf(schema: BQSchema): List[Field] =
+    Option(schema.getFields).map(_.asScala.toList).getOrElse(Nil)
+
+  /** The columns that an update of the schema of a table adds to it, the fields of its structs as
+    * `struct.field`, none to a view: a dry run logs them (#2063)
+    * @param newSchema
+    *   the new schema, from the current one
+    */
+  def addedColumns(table: Table)(newSchema: BQSchema => BQSchema): Try[List[String]] =
+    Try {
+      table.getDefinition[TableDefinition] match {
+        case definition: StandardTableDefinition =>
+          addedFields(fieldsOf(definition.getSchema), fieldsOf(newSchema(definition.getSchema)))
+        case _ => Nil
+      }
+    }
+
+  private def addedFields(
+    existingFields: List[Field],
+    newFields: List[Field],
+    prefix: String = ""
+  ): List[String] = {
+    def key(field: Field): String = field.getName.toLowerCase(Locale.ROOT)
+    def subFieldsOf(field: Field): List[Field] =
+      Option(field.getSubFields).map(_.asScala.toList).getOrElse(Nil)
+    val existing = existingFields.map(field => key(field) -> field).toMap
+    newFields.flatMap { field =>
+      existing.get(key(field)) match {
+        case None => List(prefix + field.getName)
+        case Some(existingField) =>
+          addedFields(subFieldsOf(existingField), subFieldsOf(field), s"$prefix${field.getName}.")
+      }
+    }
+  }
+
+  /** Updates the schema of an existing table. A view has the schema of its query: it is left as it
+    * is.
+    * @param newSchema
+    *   the new schema, from the current one
+    * @return
+    *   the failure of the update, such as the one of a type change that BigQuery refuses
+    */
+  def updateSchema(table: Table)(newSchema: BQSchema => BQSchema): Try[Unit] =
+    Try {
+      table.getDefinition[TableDefinition] match {
+        case definition: StandardTableDefinition =>
+          table.toBuilder
+            .setDefinition(definition.toBuilder.setSchema(newSchema(definition.getSchema)).build())
+            .build()
+            .update()
+        case _ =>
+      }
     }
 
   /** Whether a table requires a partition filter: an option of the table, or of its time
