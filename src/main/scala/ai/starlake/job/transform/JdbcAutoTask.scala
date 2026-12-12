@@ -31,6 +31,7 @@ import org.apache.spark.sql.{DataFrame, SaveMode}
 
 import java.sql.{Connection, Timestamp}
 import java.time.Instant
+import java.util.Locale
 import scala.collection.mutable.ListBuffer
 import scala.util.{Failure, Success, Try}
 
@@ -824,6 +825,21 @@ class JdbcAutoTask(
       } else {
         incomingSchema
       }
+    // The columns of the ignored attributes are never added. Those that the table has are left as
+    // they are: the full incoming schema keeps them from being dropped (#2063). The SCD2 strategy
+    // writes its validity columns, ignored or not, as on BigQuery
+    val validityColumns =
+      if (isSCD2) {
+        val (startTs, endTs) = writeStrategy.validityColumns()
+        Set(startTs, endTs).map(_.toLowerCase(Locale.ROOT))
+      } else Set.empty[String]
+    val ignored = AutoTask.ignoredColumns(attributes) -- validityColumns
+    val incomingSchemaWithoutIgnored =
+      StructType(
+        incomingSchemaWithSCD2.fields.filterNot(f =>
+          ignored.contains(f.name.toLowerCase(Locale.ROOT))
+        )
+      )
     val sinkConnectionRefOptions = sinkConnection.options
     val jdbcUrl = sinkConnectionRefOptions("url")
     val targetTableExists: Boolean = tableExists
@@ -839,7 +855,7 @@ class JdbcAutoTask(
             )
           val addedSchema =
             SparkUtils.added(
-              incomingSchemaWithSCD2,
+              incomingSchemaWithoutIgnored,
               existingSchema.getOrElse(incomingSchema)
             )
           val alterTableDropColumns =
@@ -893,13 +909,13 @@ class JdbcAutoTask(
           val optionsWrite =
             new JdbcOptionsInWrite(jdbcUrl, tableName, sinkConnectionRefOptions)
           logger.info(
-            s"Table $tableName not found, creating it with schema $incomingSchemaWithSCD2"
+            s"Table $tableName not found, creating it with schema $incomingSchemaWithoutIgnored"
           )
           val (createSchema, createTable, commentSQL) =
             SparkUtils.buildCreateTableSQL(
               sinkConnection.getJdbcEngineName().toString,
               tableName,
-              incomingSchemaWithSCD2,
+              incomingSchemaWithoutIgnored,
               caseSensitive = false,
               temporaryTable = false,
               optionsWrite,

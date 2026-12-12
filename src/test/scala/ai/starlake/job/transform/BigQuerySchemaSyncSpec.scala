@@ -3,13 +3,21 @@ package ai.starlake.job.transform
 import ai.starlake.TestHelper
 import ai.starlake.config.Settings
 import ai.starlake.job.sink.bigquery.{BigQueryLoadConfig, BigQueryNativeJob}
-import ai.starlake.schema.model.{AutoTaskInfo, BigQuerySink, TableAttribute, TableSync}
+import ai.starlake.schema.model.{
+  AccessControlEntry,
+  AutoTaskInfo,
+  BigQuerySink,
+  RowLevelSecurity,
+  TableAttribute,
+  TableSync
+}
 import ai.starlake.utils.conversion.{BigQueryType, BigQueryUtils}
 import com.google.cloud.bigquery.{
   BigQuery,
   BigQueryException,
   FakeBigQuery,
   Field,
+  QueryJobConfiguration,
   Schema => BQSchema,
   StandardSQLTypeName,
   StandardTableDefinition,
@@ -20,13 +28,19 @@ import org.apache.logging.log4j.{Level, LogManager}
 import org.apache.logging.log4j.core.appender.AbstractAppender
 import org.apache.logging.log4j.core.config.Property
 import org.apache.logging.log4j.core.{LogEvent, LoggerContext}
+import com.typesafe.config.ConfigFactory
 
 import scala.collection.mutable
 import scala.jdk.CollectionConverters._
 
 /** The schema sync of a BigQuery transform that declares its columns (#2063) */
 class BigQuerySchemaSyncSpec extends TestHelper {
-  new WithSettings() {
+  // A job needs the location of its connection
+  new WithSettings(
+    ConfigFactory
+      .parseString("connections.bigquery.options.location = europe-west1")
+      .withFallback(testConfiguration)
+  ) {
     private val schemaHandler = settings.schemaHandler()
 
     private def taskOf(attributes: List[TableAttribute]): AutoTaskInfo =
@@ -42,10 +56,13 @@ class BigQuerySchemaSyncSpec extends TestHelper {
         connectionRef = Some("bigquery")
       )
 
-    /** Synchronizes the schema of a table with the attributes of its task */
-    private def sync(fake: FakeBigQuery, attributes: List[TableAttribute]): Unit = {
-      val taskDesc = taskOf(attributes)
-      val task = new BigQueryAutoTask(
+    /** The task of a table, whose BigQuery calls go to a fake service */
+    private def taskFor(
+      fake: FakeBigQuery,
+      taskDesc: AutoTaskInfo,
+      dryRun: Boolean
+    ): BigQueryAutoTask =
+      new BigQueryAutoTask(
         appId = None,
         taskDesc = taskDesc,
         commandParameters = Map.empty,
@@ -55,7 +72,7 @@ class BigQuerySchemaSyncSpec extends TestHelper {
         logExecution = false,
         resultPageSize = 1,
         resultPageNumber = 1,
-        dryRun = false,
+        dryRun = dryRun,
         scheduledDate = None,
         syncSchema = false
       )(settings, settings.storageHandler(), schemaHandler) {
@@ -70,6 +87,15 @@ class BigQuerySchemaSyncSpec extends TestHelper {
             ): BigQuery = fake.service
           }
       }
+
+    /** Synchronizes the schema of a table with the attributes of its task */
+    private def sync(
+      fake: FakeBigQuery,
+      attributes: List[TableAttribute],
+      dryRun: Boolean = false
+    ): Unit = {
+      val taskDesc = taskOf(attributes)
+      val task = taskFor(fake, taskDesc, dryRun)
       task.buildTableSchemaSQL(
         incomingSchema = taskDesc.sparkSchema(schemaHandler),
         attributes = attributes,
@@ -79,12 +105,13 @@ class BigQuerySchemaSyncSpec extends TestHelper {
       ) shouldBe ((Nil, true))
     }
 
-    /** A BigQuery service with a table of this definition */
+    /** A BigQuery service with a table of this definition, none when it is null */
     private def service(definition: TableDefinition, update: => AnyRef = null): FakeBigQuery = {
       lazy val fake: FakeBigQuery = new FakeBigQuery({
         case "getDataset" => fake.dataset(None, Map.empty)
-        case "getTable"   => fake.table(definition)
+        case "getTable"   => Option(definition).map(fake.table).orNull
         case "update"     => Option(update).getOrElse(fake.table(definition))
+        case "create"     => fake.queryJob("DONE")
       })
       fake
     }
@@ -110,26 +137,32 @@ class BigQuerySchemaSyncSpec extends TestHelper {
         case updates => fail(s"${updates.size} updates")
       }
 
-    /** The warnings logged by a function */
-    private def warnings(fun: => Unit): List[String] = {
+    /** The messages that a function logs at this level */
+    private def logged(level: Level)(fun: => Unit): List[String] = {
       val messages = mutable.ListBuffer.empty[String]
       val root = LogManager.getContext(false).asInstanceOf[LoggerContext].getRootLogger
       val appender =
         new AbstractAppender("schema-sync", null, null, true, Property.EMPTY_ARRAY) {
           override def append(event: LogEvent): Unit =
-            if (event.getLevel == Level.WARN) messages += event.getMessage.getFormattedMessage
+            if (event.getLevel == level) messages += event.getMessage.getFormattedMessage
         }
       appender.start()
-      val level = root.getLevel
+      val rootLevel = root.getLevel
       root.addAppender(appender)
-      root.setLevel(Level.WARN)
+      root.setLevel(level)
       try fun
       finally {
         root.removeAppender(appender)
-        root.setLevel(level)
+        root.setLevel(rootLevel)
       }
       messages.toList
     }
+
+    private def warnings(fun: => Unit): List[String] = logged(Level.WARN)(fun)
+
+    /** The calls of a fake service that write */
+    private def writes(fake: FakeBigQuery): List[String] =
+      fake.calls.toList.filterNot(Set("getDataset", "getTable"))
 
     /** The warnings of the updates that BigQuery refused */
     private def refusals(warnings: List[String]): List[String] =
@@ -236,6 +269,107 @@ class BigQuerySchemaSyncSpec extends TestHelper {
       refusals(warnings(sync(fake, orders))) shouldBe empty
       fake.calls should contain("getTable")
       fake.updatedTables shouldBe empty
+    }
+
+    it should "not add the column of an attribute declared ignore: true" in {
+      val fake = service(ordersTable)
+      sync(fake, orders :+ TableAttribute("internal_note", "string", ignore = Some(true)))
+      updated(fake).map(_._1) shouldBe List("order_id", "total_amount")
+    }
+
+    it should "leave the column of an ignored attribute as the table has it" in {
+      val fake = service(
+        StandardTableDefinition.of(
+          BQSchema.of(
+            (ordersTable.getSchema.getFields.asScala :+ Field
+              .newBuilder("note", StandardSQLTypeName.STRING)
+              .setMode(Field.Mode.NULLABLE)
+              .setDescription("Written by hand")
+              .build()).asJava
+          )
+        )
+      )
+      sync(
+        fake,
+        orders :+ TableAttribute("NOTE", "long", comment = Some("Declared"), ignore = Some(true))
+      )
+      updated(fake) shouldBe List(
+        ("order_id", "STRING", Some("Identifier of the order")),
+        ("total_amount", "NUMERIC", Some("Total amount of the order")),
+        ("note", "STRING", Some("Written by hand"))
+      )
+    }
+
+    it should "create a table without the columns of the ignored attributes" in {
+      val attributes = orders :+ TableAttribute("internal_note", "string", ignore = Some(true))
+      BigQueryAutoTask
+        .createdSchema(
+          BigQueryUtils.bqSchema(taskOf(attributes).sparkSchema(schemaHandler)),
+          attributes,
+          schemaHandler
+        )
+        .getFields
+        .asScala
+        .map(_.getName)
+        .toList shouldBe List("order_id", "total_amount")
+    }
+
+    it should "leave the table and its dataset as they are in a dry run, and log the columns that a run adds" in {
+      val fake = service(ordersTable)
+      val infos =
+        logged(Level.INFO)(
+          sync(fake, orders :+ TableAttribute("discount", "numeric"), dryRun = true)
+        )
+      writes(fake) shouldBe empty
+      fake.calls should not contain "getDataset"
+      infos should contain(
+        "Dry run: the schema of table `project.domain.table` is not updated. A run would add the columns discount"
+      )
+    }
+
+    it should "name the new fields of a struct among the columns that a run adds" in {
+      def payment(fields: Field*): Field =
+        Field.of("payment", StandardSQLTypeName.STRUCT, fields: _*)
+      val fee = Field.of("fee", StandardSQLTypeName.NUMERIC)
+      val fake = service(StandardTableDefinition.of(BQSchema.of(payment(fee))))
+      BigQueryAutoTask
+        .addedColumns(fake.table(StandardTableDefinition.of(BQSchema.of(payment(fee))))) { _ =>
+          BQSchema.of(
+            payment(fee, Field.of("Discount", StandardSQLTypeName.NUMERIC)),
+            Field.of("order_id", StandardSQLTypeName.STRING)
+          )
+        }
+        .get shouldBe List("payment.Discount", "order_id")
+    }
+
+    it should "not create a missing table in a dry run" in {
+      val fake = service(null)
+      val taskDesc = taskOf(orders)
+      val infos = logged(Level.INFO) {
+        taskFor(fake, taskDesc, dryRun = true).updateBigQueryTableSchemaWith(
+          Some(BigQueryUtils.bqSchema(taskDesc.sparkSchema(schemaHandler))),
+          createIfAbsent = true,
+          attributes = orders
+        )
+      }
+      writes(fake) shouldBe empty
+      fake.calls should not contain "getDataset"
+      infos should contain("Dry run: table `project.domain.table` is not created")
+    }
+
+    "A dry run of a BigQuery transform" should "neither update its table nor apply its access policies" in {
+      val fake = service(ordersTable)
+      val taskDesc = taskOf(orders :+ TableAttribute("discount", "numeric")).copy(
+        sql = Some("SELECT 'A1' AS order_id, CAST(12.5 AS NUMERIC) AS total_amount"),
+        acl = List(AccessControlEntry("roles/bigquery.dataViewer", Set("user:reader@example.com"))),
+        rls = List(RowLevelSecurity("readers", "TRUE", Set("user:reader@example.com")))
+      )
+      taskFor(fake, taskDesc, dryRun = true).runNative().get
+      // The query of the task, run dry, is the only job
+      writes(fake) shouldBe List("create")
+      fake.createdJobs.map(
+        _.getConfiguration[QueryJobConfiguration].dryRun().booleanValue()
+      ) shouldBe List(true)
     }
   }
 }

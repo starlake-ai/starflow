@@ -59,12 +59,12 @@ abstract class BigQueryTransformIntegrationBase extends IntegrationTestBase {
     if (bigquery.getDataset(dataset) == null)
       Try(bigquery.create(DatasetInfo.newBuilder(dataset).setLocation("europe-west1").build()))
 
-  /** Writes the task of a table and runs it */
-  protected def transform(table: String, task: String, sql: String): Boolean = {
+  /** Writes the task of a table and runs it, with these other arguments of `transform` */
+  protected def transform(table: String, task: String, sql: String, args: String*): Boolean = {
     val folder = (project / "metadata" / "transform" / dataset).createDirectories()
     (folder / s"$table.sl.yml").overwrite(task)
     (folder / s"$table.sql").overwrite(sql)
-    new Main().run(Array("transform", "--name", s"$dataset.$table"))
+    new Main().run(Array("transform", "--name", s"$dataset.$table") ++ args)
   }
 
   override protected def afterAll(): Unit = {

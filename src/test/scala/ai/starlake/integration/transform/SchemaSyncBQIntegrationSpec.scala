@@ -47,17 +47,24 @@ class SchemaSyncBQIntegrationSpec extends BigQueryTransformIntegrationBase {
       |          comment: Fee of the payment
       |""".stripMargin
 
-  private def runTask(table: String, attributes: String, sql: String): Boolean =
+  private def runTask(
+    table: String,
+    attributes: String,
+    sql: String,
+    writeStrategy: String = "OVERWRITE",
+    args: Seq[String] = Nil
+  ): Boolean =
     transform(
       table,
       s"""version: 1
          |task:
          |  name: $table
          |  writeStrategy:
-         |    type: OVERWRITE
+         |    type: $writeStrategy
          |  attributes:
          |$attributes""".stripMargin,
-      sql
+      sql,
+      args: _*
     )
 
   private val sql =
@@ -105,6 +112,41 @@ class SchemaSyncBQIntegrationSpec extends BigQueryTransformIntegrationBase {
         columns(table).last shouldBe List("discount", "NUMERIC", "Discount of the order")
         values(s"SELECT order_id, discount FROM `$dataset.$table`") shouldBe
         List(List(Some("A1"), Some("1.5")))
+      }
+    }
+
+    it should "leave the table as it is in a dry run and in a compilation" in {
+      withEnvs("SL_ROOT" -> project.pathAsString) {
+        createDataset()
+        val table = newTable("schema_sync")
+        // An INSERT, whose dry run reads the columns of the table as they are
+        assert(runTask(table, attributes, sql, "APPEND"))
+        val created = columns(table)
+        val declared =
+          attributes +
+          """    - name: discount
+            |      type: numeric
+            |""".stripMargin
+        assert(runTask(table, declared, sql, "APPEND", List("--dry-run")))
+        assert(runTask(table, declared, sql, "APPEND", List("--compile")))
+        columns(table) shouldBe created
+      }
+    }
+
+    it should "not add the column of an ignored attribute" in {
+      withEnvs("SL_ROOT" -> project.pathAsString) {
+        createDataset()
+        val table = newTable("schema_sync")
+        val withIgnored =
+          attributes +
+          """    - name: internal_note
+            |      type: string
+            |      ignore: true
+            |""".stripMargin
+        assert(runTask(table, withIgnored, sql))
+        assert(runTask(table, withIgnored, sql))
+        columns(table)
+          .map(_.head) shouldBe List("order_id", "total_amount", "payment", "payment.fee")
       }
     }
   }
