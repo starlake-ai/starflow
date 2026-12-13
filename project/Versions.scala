@@ -68,7 +68,7 @@ object Versions {
   val jSqlTranspiler = "1.19"
   val jSqlParser = "5.4.312"
   val starlakejdbc = "0.11"
-  val airflowTemplates = "0.6.21"
+  val airflowTemplates = "0.6.23"
   val jSqlFormatter = "5.4.3"
   val dagsterTemplates = "0.5.11"
   val orchestrationTemplates = "0.5.8"
