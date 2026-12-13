@@ -70,7 +70,7 @@ object Versions {
   val starlakejdbc = "0.11"
   val airflowTemplates = "0.6.21"
   val jSqlFormatter = "5.4.3"
-  val dagsterTemplates = "0.5.11"
+  val dagsterTemplates = "0.5.12"
   val orchestrationTemplates = "0.5.8"
   val snowflakeTemplates = "0.4.3"
   // Spark 4.3 build, resolved from the starlake-streaming GitHub release. Its assembly bundles
