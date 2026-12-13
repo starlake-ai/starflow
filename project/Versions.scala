@@ -53,7 +53,7 @@ object Versions {
   val confluentVersion = "7.9.11"
   val kafkaClients = "7.9.11-ce"
   val testContainers = "0.44.1"
-  val gcpCloudLogging = "3.44.0"
+  val gcpCloudLogging = "3.46.0"
   val gcpDataCatalog = "1.102.0"
   val jinja = "2.8.5" // forces dependency override on guava
   val snowflakeJDBC = "4.3.4" // spark-snowflake 3.2.x requires >= 4.0.2
