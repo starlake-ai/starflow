@@ -1,12 +1,20 @@
 package ai.starlake.utils.conversion
 
 import ai.starlake.utils.repackaged.BigQuerySchemaConverters
-import com.google.cloud.bigquery.{Field, FieldValue, LegacySQLTypeName, Schema => BQSchema, TableId}
+import com.google.cloud.bigquery.{
+  Field,
+  FieldList,
+  FieldValue,
+  LegacySQLTypeName,
+  Schema => BQSchema,
+  TableId
+}
 import org.apache.spark.sql.DataFrame
 import org.apache.spark.sql.functions.{col, date_format}
 import org.apache.spark.sql.types._
 import org.threeten.extra.PeriodDuration
 
+import java.util.Locale
 import scala.jdk.CollectionConverters._
 
 /** [X] whatever Conversion between [X] Schema and BigQuery Schema
@@ -88,28 +96,46 @@ object BigQueryUtils {
     incomingSchema.copy(fields = incomingFields)
   }
 
-  /** The incoming schema made compatible with the existing one at BigQuery level: a column that is
-    * nullable in the existing schema stays nullable. Same rule as `normalizeCompatibleSchema`,
-    * without converting the existing schema to Spark, which cannot represent every BigQuery type.
+  /** The incoming schema made compatible with the existing one at BigQuery level, the fields of the
+    * structs included:
+    *   - a column that is nullable in the existing schema stays nullable, as in
+    *     `normalizeCompatibleSchema`, without converting the existing schema to Spark, which cannot
+    *     represent every BigQuery type;
+    *   - a column that exists without type parameters, such as the `NUMERIC` of a `CREATE TABLE AS
+    *     SELECT`, stays without any when its type is the same: BigQuery refuses to add parameters
+    *     to the type of a column, and with them the whole schema (#2063).
     */
-  def compatibleSchema(incomingSchema: BQSchema, existingSchema: BQSchema): BQSchema = {
-    val existingFields =
-      Option(existingSchema.getFields)
-        .map(_.asScala.toList)
-        .getOrElse(Nil)
-        .map(f => f.getName -> f)
-        .toMap
-    val fields =
-      Option(incomingSchema.getFields).map(_.asScala.toList).getOrElse(Nil).map { field =>
-        existingFields.get(field.getName) match {
-          case Some(existingField)
-              if field.getMode == Field.Mode.REQUIRED && existingField.getMode != Field.Mode.REQUIRED =>
-            field.toBuilder.setMode(Field.Mode.NULLABLE).build()
-          case _ =>
-            field
-        }
-      }
-    BQSchema.of(fields.asJava)
+  def compatibleSchema(incomingSchema: BQSchema, existingSchema: BQSchema): BQSchema =
+    BQSchema.of(compatibleFields(incomingSchema.getFields, existingSchema.getFields).asJava)
+
+  private def compatibleFields(
+    incomingFields: FieldList,
+    existingFields: FieldList
+  ): List[Field] = {
+    def fieldsOf(fields: FieldList): List[Field] =
+      Option(fields).map(_.asScala.toList).getOrElse(Nil)
+    // BigQuery column names are case insensitive
+    def key(field: Field): String = field.getName.toLowerCase(Locale.ROOT)
+    val existing = fieldsOf(existingFields).map(field => key(field) -> field).toMap
+    fieldsOf(incomingFields).map { field =>
+      existing.get(key(field)).map(compatibleField(field, _)).getOrElse(field)
+    }
+  }
+
+  private def compatibleField(field: Field, existingField: Field): Field = {
+    val builder = field.toBuilder
+    if (field.getMode == Field.Mode.REQUIRED && existingField.getMode != Field.Mode.REQUIRED)
+      builder.setMode(Field.Mode.NULLABLE)
+    if (field.getType == existingField.getType) {
+      if (field.getSubFields != null)
+        builder.setType(
+          field.getType,
+          FieldList.of(compatibleFields(field.getSubFields, existingField.getSubFields).asJava)
+        )
+      else if (existingField.getPrecision == null && existingField.getMaxLength == null)
+        builder.setPrecision(null).setScale(null).setMaxLength(null)
+    }
+    builder.build()
   }
 
   def computePartitionsToUpdateAfterMerge(
