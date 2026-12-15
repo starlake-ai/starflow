@@ -111,12 +111,12 @@ class TaskViewDependencySpec extends TestHelper {
       ordersDep.sink shouldBe Some("sales.orders")
       ordersDep.cron shouldBe Some("0 2 * * *")
 
-      // Scenario 2: table without a schedule -> sink = table name, cron = "None"
+      // Scenario 2: table without a schedule -> sink = table name, no cron
       val customersDep = tableDeps
         .find(_.name == "sales.customers")
         .getOrElse(fail("expected a TABLE-type dependency named 'sales.customers'"))
       customersDep.sink shouldBe Some("sales.customers")
-      customersDep.cron shouldBe Some("None")
+      customersDep.cron shouldBe None
 
       // Scenario 4 (non-regression): TASK-type entries keep their own sink/cron
       val taskDeps = deps.filter(_.typ == TaskViewDependency.TASK_TYPE)
@@ -124,7 +124,7 @@ class TaskViewDependencySpec extends TestHelper {
       taskDeps.foreach { dep =>
         dep.name shouldBe "kpi.revenue"
         dep.sink shouldBe Some("kpi.revenue")
-        dep.cron shouldBe Some("None")
+        dep.cron shouldBe None
       }
     }
   }
@@ -316,7 +316,7 @@ class TaskViewDependencySpec extends TestHelper {
         "neighbour.addresses" -> (Some("neighbour.addresses"), Some("0 6 * * *"), 3600L, true),
         "neighbour.clients"   -> (Some("neighbour.clients"), Some("0 5 * * *"), 7200L, true),
         // Neither the schedule nor the freshness of the loaded domain of the same name
-        "partner.accounts" -> (Some("partner.accounts"), Some("None"), 0L, true),
+        "partner.accounts" -> (Some("partner.accounts"), None, 0L, true),
         // The loaded table comes before its declaration in metadata/external
         "partner.contacts" -> (Some("partner.contacts"), Some("0 3 * * *"), 10800L, false)
       )
@@ -346,17 +346,17 @@ class TaskViewDependencySpec extends TestHelper {
         name -> (
           data.get("typ").asText(),
           data.get("sink").asText(),
-          data.get("cron").asText(),
+          Option(data.get("cron")).filterNot(_.isNull).map(_.asText()),
           data.get("freshness").asLong(),
           data.get("external").asBoolean()
         )
       }
       // The table that no project declares is not a dataset of the DAG
       children shouldBe Map(
-        "neighbour.addresses" -> ("table", "neighbour.addresses", "0 6 * * *", 3600L, true),
-        "neighbour.clients"   -> ("table", "neighbour.clients", "0 5 * * *", 7200L, true),
-        "partner.accounts"    -> ("table", "partner.accounts", "None", 0L, true),
-        "partner.contacts"    -> ("table", "partner.contacts", "0 3 * * *", 10800L, false)
+        "neighbour.addresses" -> ("table", "neighbour.addresses", Some("0 6 * * *"), 3600L, true),
+        "neighbour.clients"   -> ("table", "neighbour.clients", Some("0 5 * * *"), 7200L, true),
+        "partner.accounts"    -> ("table", "partner.accounts", None, 0L, true),
+        "partner.contacts"    -> ("table", "partner.contacts", Some("0 3 * * *"), 10800L, false)
       )
     }
   }
