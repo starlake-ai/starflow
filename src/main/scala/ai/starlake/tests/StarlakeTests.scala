@@ -753,8 +753,19 @@ object StarlakeTestData {
           }
         }
       }
+    val coverage = testCoverage(testResults, domainsAndTables, load)
+    (testResults, coverage)
+  }
+
+  private[tests] def testCoverage(
+    testResults: List[StarlakeTestResult],
+    domainsAndTables: List[(String, String)],
+    load: Boolean
+  ): StarlakeTestCoverage = {
     val testedDomains = testResults.map(result => result.domainName).toSet
-    val testedTables = testResults.map(result => result.domainName + "." + result.tableName).toSet
+    val testedTables = testResults.map { result =>
+      result.domainName + "." + (if (load) result.tableName else result.taskName)
+    }.toSet
     val untestedDomains = domainsAndTables
       .filter { case (domain, _) =>
         !testedDomains.contains(domain)
@@ -765,13 +776,12 @@ object StarlakeTestData {
       .filter { table =>
         !testedTables.contains(table)
       }
-    val coverage = StarlakeTestCoverage(
+    StarlakeTestCoverage(
       testedDomains,
       testedTables,
       untestedDomains,
       untestedTables
     )
-    (testResults, coverage)
   }
 
   def drop(
