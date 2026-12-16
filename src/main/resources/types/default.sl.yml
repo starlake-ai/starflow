@@ -120,7 +120,7 @@ types:
       snowflake: DECIMAL
       synapse: decimal
       postgres: DECIMAL
-      duckdb: DECIMAL
+      duckdb: DECIMAL(38,9)
   - name: "date"
     primitiveType: "date"
     pattern: "yyyy-MM-dd"

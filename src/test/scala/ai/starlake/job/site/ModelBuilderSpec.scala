@@ -224,7 +224,7 @@ class ModelBuilderSpec extends IntegrationTestBase with SiteFixture {
     fx.engine shouldBe Some("duckdb")
     fx.columns.map(c => (c.name, c.`type`, c.required, c.sqlType)) shouldBe List(
       ("currency", "string", true, Some("VARCHAR")),
-      ("rate", "decimal", false, Some("DECIMAL")),
+      ("rate", "decimal", false, Some("DECIMAL(38,9)")),
       ("rate_date", "date", false, Some("DATE"))
     )
     fx.pattern shouldBe None
@@ -407,9 +407,25 @@ class ModelBuilderSpec extends IntegrationTestBase with SiteFixture {
       def sqlType(tpe: String, engine: String) =
         ModelBuilder.declaredSqlType(TableAttribute("c", tpe), engine, sh)
       sqlType("long", "duckdb") shouldBe Some("BIGINT")
-      sqlType("decimal", "duckdb") shouldBe Some("DECIMAL")
+      sqlType("decimal", "duckdb") shouldBe Some("DECIMAL(38,9)")
       sqlType("long", "bigquery") shouldBe Some("INT64")
       sqlType("string", "snowflake") shouldBe Some("STRING")
+  }
+
+  it should "preserve decimal fractional digits in DuckDB" in withFixture { implicit settings =>
+    val sqlType = ModelBuilder
+      .declaredSqlType(TableAttribute("amount", "decimal"), "duckdb", settings.schemaHandler())
+      .get
+    scala.util.Using.resource(java.sql.DriverManager.getConnection("jdbc:duckdb:")) { connection =>
+      scala.util.Using.resource(connection.createStatement()) { statement =>
+        statement.execute(s"CREATE TABLE amounts (amount $sqlType)")
+        statement.execute("INSERT INTO amounts VALUES (0.123456789)")
+        scala.util.Using.resource(statement.executeQuery("SELECT amount FROM amounts")) { result =>
+          result.next() shouldBe true
+          result.getBigDecimal(1).compareTo(new java.math.BigDecimal("0.123456789")) shouldBe 0
+        }
+      }
+    }
   }
 
   "column" should "flag ignored attributes only" in withFixture { implicit settings =>
