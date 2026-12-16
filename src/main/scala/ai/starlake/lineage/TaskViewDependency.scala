@@ -303,13 +303,7 @@ object TaskViewDependency extends LazyLogging {
     val tableDeps = tableNames.map { tableName =>
       {
         val schedule = tableSchedule(tableName)
-        val cron =
-          Some(
-            settings.appConfig.schedulePresets.getOrElse(
-              schedule.getOrElse("None"),
-              schedule.getOrElse("None")
-            )
-          )
+        val cron = schedule.map(s => settings.appConfig.schedulePresets.getOrElse(s, s))
         val tableComponents = tableName.split('.')
         val tableNameOnly = tableComponents.last
         val domainNameOnly = tableComponents.dropRight(1).last
@@ -361,13 +355,7 @@ object TaskViewDependency extends LazyLogging {
         val sink = task.taskDesc.domain + "." + task.taskDesc.table
         val schedule =
           allTasks.find(_.fullName().toLowerCase == dep.name.toLowerCase).flatMap(_.schedule)
-        val cron =
-          Some(
-            settings.appConfig.schedulePresets.getOrElse(
-              schedule.getOrElse("None"),
-              schedule.getOrElse("None")
-            )
-          )
+        val cron = schedule.map(s => settings.appConfig.schedulePresets.getOrElse(s, s))
         dep.copy(sink = Some(sink), cron = cron)
       } else dep
 
