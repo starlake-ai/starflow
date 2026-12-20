@@ -66,7 +66,7 @@ object Versions {
     "10.15.2.0" // last version compatible with Java 11, see https://db.apache.org/derby/derby_downloads.html
   // jSqlParser must match the version jsqltranspiler's pom pins
   val jSqlTranspiler = "1.19"
-  val jSqlParser = "5.4.312"
+  val jSqlParser = "5.4.334"
   val starlakejdbc = "0.11"
   val airflowTemplates = "0.6.21"
   val jSqlFormatter = "5.4.3"
