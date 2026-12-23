@@ -1112,6 +1112,9 @@ class SchemaHandler(storage: StorageHandler, cliEnv: Map[String, String] = Map.e
       desc.copy(table = docResolver().table(desc.table))
     }
 
+  /** The domains of the load area, limited to the given domains and tables, all of them when Nil.
+    * The limits apply to the cached domains too, and a domain left without table is dropped.
+    */
   def domains(
     domainNames: List[String] = Nil,
     tableNames: List[String] = Nil,
@@ -1119,12 +1122,16 @@ class SchemaHandler(storage: StorageHandler, cliEnv: Map[String, String] = Map.e
     raw: Boolean = false
   ): List[DomainInfo] = {
     _domains match {
-      case Some(domains) if domains.nonEmpty =>
-        if (reload || raw) { // raw is used only for special use cases so we force it to reload
-          val (_, domains) = initDomains(domainNames, tableNames, raw)
-          domains
-        } else
-          domains
+      // raw is used only for special use cases so we force it to reload
+      case Some(domains) if domains.nonEmpty && !reload && !raw =>
+        val requestedDomains =
+          if (domainNames.isEmpty) domains
+          else domains.filter(domain => domainNames.contains(domain.name))
+        if (tableNames.isEmpty) requestedDomains
+        else
+          requestedDomains
+            .map(d => d.copy(tables = d.tables.filter(table => tableNames.contains(table.name))))
+            .filter(_.tables.nonEmpty)
       case _ =>
         val (_, domains) = initDomains(domainNames, tableNames, raw)
         domains
@@ -1306,7 +1313,8 @@ class SchemaHandler(storage: StorageHandler, cliEnv: Map[String, String] = Map.e
     }
     val directoryErrors = checkDomainDirectories(nonEmptyDomains)
     if (nameErrors.isEmpty && directoryErrors.isEmpty && !raw) {
-      this._domains = Some(nonEmptyDomains)
+      // Only the whole project is cached: a part of it would hide the other domains and tables
+      this._domains = if (domainNames.isEmpty && tableNames.isEmpty) Some(nonEmptyDomains) else None
       DatasetArea.initDomains(storage, nonEmptyDomains.map(_.name))
     }
 
