@@ -61,29 +61,20 @@ class IngestionWorkflow(
     with SinkWorkflow
     with MetricsSecurityWorkflow
     with InferWorkflow {
-  private var _domains: Option[List[DomainInfo]] = None
 
   private def domains(
     domainNames: List[String] = Nil,
     tableNames: List[String] = Nil
   ): List[DomainInfo] = {
-    _domains match {
-      case None =>
-        if (domainNames.nonEmpty)
-          logger.info(s"Loading domains : ${domainNames.mkString(",")}")
-        else
-          logger.info("Loading all domains")
-        if (tableNames.nonEmpty)
-          logger.info(s"Loading tables : ${tableNames.mkString(",")}")
-        else
-          logger.info("Loading all tables")
-        val domains = schemaHandler.domains(domainNames, tableNames)
-        _domains = Some(domains)
-        domains
-      case Some(domains) =>
-        logger.info("Domains already loaded")
-        domains
-    }
+    if (domainNames.nonEmpty)
+      logger.info(s"Loading domains : ${domainNames.mkString(",")}")
+    else
+      logger.info("Loading all domains")
+    if (tableNames.nonEmpty)
+      logger.info(s"Loading tables : ${tableNames.mkString(",")}")
+    else
+      logger.info("Loading all tables")
+    schemaHandler.domains(domainNames, tableNames)
   }
 
   /** Find all the domains that have a filename pattern that matches the given filename
@@ -408,7 +399,7 @@ class IngestionWorkflow(
                   storageHandler.copy(incomingPath, new Path(stagePath, incomingPath.getName))
                 }
               }
-              val (resolved, unresolved) = pending(domain.name, config.tables.toList)
+              val (resolved, unresolved) = pending(domain, config.tables.toList)
               unresolved.foreach { case (_, fileInfo) =>
                 val targetPath =
                   new Path(DatasetArea.unresolved(domain.name), fileInfo.path.getName)
@@ -579,16 +570,16 @@ class IngestionWorkflow(
     includedDomains
   }
 
-  /** @param domainName
-    *   : Domaine name
+  /** @param domain
+    *   : Domain to load
     * @return
     *   resolved && unresolved schemas / path
     */
   private def pending(
-    domainName: String,
+    domain: DomainInfo,
     schemasName: List[String]
   ): (Iterable[(Option[SchemaInfo], FileInfo)], Iterable[(Option[SchemaInfo], FileInfo)]) = {
-    val pendingArea = DatasetArea.stage(domainName)
+    val pendingArea = DatasetArea.stage(domain.name)
     logger.info(s"List files in $pendingArea")
     val loadStrategy =
       Utils
@@ -602,27 +593,25 @@ class IngestionWorkflow(
       logger.info(s"Found ${files.mkString(",")}")
     else
       logger.info(s"No Files Found.")
-    val domain = schemaHandler.getDomain(domainName)
 
-    val filteredFiles = (dom: DomainInfo) =>
+    val filteredFiles =
       if (schemasName.nonEmpty) {
         logger.info(
           s"We will only watch files that match the schemas name:" +
-          s" $schemasName for the Domain: ${dom.name}"
+          s" $schemasName for the Domain: ${domain.name}"
         )
-        files.filter(f => predicate(dom, schemasName, f.path))
+        files.filter(f => predicate(domain, schemasName, f.path))
       } else {
         logger.info(
           s"We will watch all the files for the Domain:" +
-          s" ${dom.name}"
+          s" ${domain.name}"
         )
         files
       }
 
     val schemas = for {
-      dom <- domain.toList
-      (schema, path) <- filteredFiles(dom).map { file =>
-        (dom.findSchema(file.path.getName), file)
+      (schema, path) <- filteredFiles.map { file =>
+        (domain.findSchema(file.path.getName), file)
       }
     } yield {
       logger.info(

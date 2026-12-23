@@ -1,6 +1,11 @@
 
 # Release notes
 
+# 1.9.3:
+__Bug fix__:
+- **`--domains` and `--tables` limit `load`, `stage` and `preload` once the project is loaded** (#1784): with `validateOnLoad`, `starlake load --domains sales` also loaded the pending files of a table of the same name in the other domains, `stage --domains` moved the landing files of every domain, and `preload --strategy imported` could count the files of another domain. Without it, the domains of the first filtered command hid the other domains from the next command of the same process.
+  - A load limited to a table no longer gives its files to another table of the domain whose pattern also matches them.
+
 # 1.9.2:
 __Before upgrading__: the changes that can affect an existing project, detailed in the entries below.
 - **Orchestration templates** (starlake-airflow 0.6.21, starlake-dagster 0.5.11, starlake-orchestration 0.5.8, starlake-snowflake 0.4.3): with `data_cycle_enabled` and a declared `data_cycle`, a dependency that fires in every period of the cycle is checked from the start of the period, without freshness widening (starlake-ai/starlake-orchestration#167). A transform run can now fail when a triggering event and an event accepted by the start check carry the same run variable with different values, unless it is declared `union` (starlake-ai/starlake-orchestration#168).

@@ -124,9 +124,10 @@ trait PreLoadCmd extends Cmd[PreLoadConfig] with LazyLogging {
       case Some(PreLoadStrategy.Pending) =>
         val pendingArea = DatasetArea.stage(config.domain)
         val files = settings.storageHandler().list(pendingArea, recursive = false)
+        val domain = schemaHandler.getDomain(config.domain)
         val results =
           for (table <- config.tables) yield {
-            schemaHandler.table(config.domain, table) match {
+            domain.flatMap(_.tables.find(_.name == table)) match {
               case Some(schema) =>
                 table -> files.count(file => schema.pattern.matcher(file.path.getName).matches())
               case None =>
